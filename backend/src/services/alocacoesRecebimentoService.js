@@ -16,7 +16,7 @@ async function listarAlocacoesPorRecebimento(recebimento_id) {
         ORDER BY a.id`,
         [recebimento_id]
     );
-    return rows[0]
+    return rows
 }
 
 async function listarAlocacoesPorConta(conta_receber_id) {
@@ -29,7 +29,7 @@ async function listarAlocacoesPorConta(conta_receber_id) {
         ORDER BY r.data_recebimento DESC, a.id DESC`,
         [conta_receber_id]
     );
-    return rows[0]
+    return rows
 }
 
 async function registrarAlocacao(conexao, dados) {
