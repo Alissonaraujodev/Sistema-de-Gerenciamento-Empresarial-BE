@@ -2,6 +2,7 @@ import pool from '../config/database.js'
 import { buscarTotalRecebidoPorContaNaTransacao } from './alocacoesRecebimentoService.js';
 
 const centavos = valor => Math.round(Number(valor) * 100);
+const MAX_PARCELAS = 60;
 
 async function buscarContaReceberPorId(id) {
     const [rows] = await pool.query(
@@ -167,6 +168,109 @@ async function atualizarStatusConta(id) {
     }
 }
 
+function dataISOValida(texto) {
+    if (typeof texto !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(texto)) {
+        return false;
+    }
+    const [ano, mes, dia] = texto.split('-').map(Number);
+    return new Date(Date.UTC(ano, mes - 1, dia)).toISOString().slice(0, 10) === texto;
+}
+
+function adicionarMeses(dataISO, meses) {
+    const [ano, mes, dia] = dataISO.split('-').map(Number);
+    const alvo = new Date(Date.UTC(ano, mes - 1 + meses, 1));
+    const ultimoDia = new Date(
+        Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)
+    ).getUTCDate();
+    alvo.setUTCDate(Math.min(dia, ultimoDia));
+    return alvo.toISOString().slice(0, 10);
+}
+
+async function criarContasReceberNaTransacao(conexao, dados) {
+    const {
+        pedido_id,
+        cliente_id,
+        valor_total,
+        numero_parcelas = 1,
+        primeiro_vencimento
+    } = dados;
+
+    // 1. Validações
+    const totalCentavos = centavos(valor_total);
+
+    if (
+        !Number.isInteger(Number(pedido_id)) || Number(pedido_id) <= 0 ||
+        !Number.isInteger(Number(cliente_id)) || Number(cliente_id) <= 0 ||
+        !Number.isFinite(Number(valor_total)) || totalCentavos <= 0
+    ) {
+        throw new Error('Dados das contas a receber inválidos');
+    }
+
+    const parcelas = Number(numero_parcelas);
+
+    if (!Number.isInteger(parcelas) || parcelas < 1 || parcelas > MAX_PARCELAS) {
+        throw new Error(`Número de parcelas deve estar entre 1 e ${MAX_PARCELAS}`);
+    }
+
+    if (parcelas > totalCentavos) {
+        throw new Error('Valor total muito pequeno para essa quantidade de parcelas');
+    }
+
+    if (!dataISOValida(primeiro_vencimento)) {
+        throw new Error('Data do primeiro vencimento inválida (use AAAA-MM-DD)');
+    }
+
+    // 2. Não gerar duas vezes para o mesmo pedido
+    const [existentes] = await conexao.query(
+        `SELECT id
+         FROM contas_receber
+         WHERE pedido_id = ?
+           AND status <> 'Cancelada'
+         LIMIT 1`,
+        [pedido_id]
+    );
+
+    if (existentes.length > 0) {
+        throw new Error('Já existem contas a receber para este pedido');
+    }
+
+    // 3. Dividir em centavos; a sobra vai para a primeira parcela
+    //    (ex.: 100,00 em 3x -> 33,34 + 33,33 + 33,33)
+    const base = Math.floor(totalCentavos / parcelas);
+    const sobra = totalCentavos - base * parcelas;
+
+    const criadas = [];
+
+    for (let i = 0; i < parcelas; i++) {
+        const valorParcela = (i === 0 ? base + sobra : base) / 100;
+        const numero_parcela = i + 1;
+        const data_vencimento = adicionarMeses(primeiro_vencimento, i);
+
+        const [resultado] = await conexao.query(
+            `INSERT INTO contas_receber (
+                pedido_id,
+                cliente_id,
+                numero_parcela,
+                valor_original,
+                data_vencimento
+            ) VALUES (?, ?, ?, ?, ?)`,
+            [pedido_id, cliente_id, numero_parcela, valorParcela, data_vencimento]
+        );
+
+        criadas.push({
+            id: resultado.insertId,
+            pedido_id,
+            cliente_id,
+            numero_parcela,
+            valor_original: valorParcela,
+            data_vencimento,
+            status: 'Aberta'
+        });
+    }
+
+    return criadas;
+}
+
 async function cancelarContaReceber(id) {
     const conexao = await pool.getConnection();
 
@@ -264,7 +368,8 @@ export {
     listarContasReceberVencidas,
     calcularSaldoDevedor,
     atualizarStatusConta,
-    atualizarStatusContaNaTransacao,   
+    atualizarStatusContaNaTransacao, 
+    criarContasReceberNaTransacao,  
     cancelarContaReceber,
     buscarEbloquearContasNaTransacao,
     marcarContaComoCanceladaNaTransacao,
