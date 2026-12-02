@@ -10,7 +10,23 @@ import {
     atualizarStatusContaNaTransacao 
 } from './contasReceberService.js';
 
+import { buscarEbloquearCaixaAbertoNaTransacao } from './caixaService.js';
+
+import {
+    registrarMovimentacaoNaTransacao,
+    buscarMovimentacaoDeVendaPorRecebimentoNaTransacao
+} from './movimentacoesCaixaService.js';
+
 const valorEmCentavos = valor => Math.round(Number(valor) * 100);
+
+const FORMAS_PAGAMENTO = [
+    'Dinheiro', 'Pix', 'Cartao_credito', 'Cartao_debito',
+    'Transferencia', 'Boleto', 'Outro'
+];
+
+// Só o dinheiro físico entra na gaveta do caixa. Para outras formas
+// entrarem também, basta incluí-las aqui.
+const FORMAS_QUE_MOVIMENTAM_CAIXA = ['Dinheiro'];
 
 async function buscarRecebimentoPorId(id) {
     const [rows] = await pool.query(
@@ -35,7 +51,7 @@ async function listarRecebimentosPorCliente(cliente_id) {
         ORDER BY data_recebimento DESC`,
         [cliente_id]
     );
-    return rows[0]
+    return rows
 }
 
 function validarDadosRecebimento(dados) {
@@ -145,7 +161,22 @@ async function registrarRecebimento(dados) {
             }
         }
 
-        // 4. Registrar recebimento (status explícito, pois os totais só somam 'Confirmado')
+        // 4. Se for dinheiro, precisa haver caixa aberto (e já o bloqueamos).
+        //    Ordem de locks: contas -> caixa (sempre a mesma, evita deadlock)
+        const movimentaCaixa = FORMAS_QUE_MOVIMENTAM_CAIXA.includes(forma_pagamento);
+        let caixa = null;
+
+        if (movimentaCaixa) {
+            caixa = await buscarEbloquearCaixaAbertoNaTransacao(conexao);
+
+            if (!caixa) {
+                throw new Error(
+                    'Não há caixa aberto para registrar um recebimento em dinheiro'
+                );
+            }
+        }
+
+        // 5. Registrar recebimento (status explícito, pois os totais só somam 'Confirmado')
         const [resultado] = await conexao.query(
             `INSERT INTO recebimentos (
                 cliente_id,
@@ -168,7 +199,7 @@ async function registrarRecebimento(dados) {
 
         const recebimento_id = resultado.insertId;
 
-        // 5. Registrar alocações
+        // 6. Registrar alocações
         for (const alocacao of alocacoes) {
             await registrarAlocacao(conexao, {
                 recebimento_id,
@@ -177,12 +208,25 @@ async function registrarRecebimento(dados) {
             });
         }
 
-        // 6. Atualizar status das contas
+        // 7. Atualizar status das contas
         for (const conta of contas) {
             await atualizarStatusContaNaTransacao(
                 conexao,
                 conta.id
             );
+        }
+
+        // 8. Entrada no caixa (mesma transação: ou tudo grava, ou nada)
+        if (movimentaCaixa) {
+            await registrarMovimentacaoNaTransacao(conexao, {
+                caixa_id: caixa.id,
+                recebimento_id,
+                funcionario_id,
+                tipo: 'Entrada',
+                categoria: 'Venda',
+                descricao: `Recebimento #${recebimento_id}`,
+                valor: valor_total
+            });
         }
 
         await conexao.commit();
@@ -191,6 +235,7 @@ async function registrarRecebimento(dados) {
             mensagem: 'Recebimento registrado com sucesso',
             recebimento_id,
             valor_total,
+            caixa_id: caixa ? caixa.id : null,
             alocacoes
         };
 
@@ -229,7 +274,11 @@ async function marcarRecebimentoComoEstornadoNaTransacao(conexao, id) {
     }
 }
 
-async function estornarRecebimento(id) {
+async function estornarRecebimento(id, funcionario_id) {
+    if (!funcionario_id) {
+        throw new Error('Informe o funcionário responsável pelo estorno');
+    }
+
     const conexao = await pool.getConnection();
 
     try {
@@ -272,6 +321,33 @@ async function estornarRecebimento(id) {
                 conexao,
                 conta_id
             );
+        }
+
+        // 6. Se o recebimento entrou no caixa, o dinheiro SAI do caixa aberto agora.
+        //    Não apagamos a entrada antiga: ela pode estar num caixa já fechado.
+        const entrada = await buscarMovimentacaoDeVendaPorRecebimentoNaTransacao(
+            conexao,
+            id
+        );
+
+        if (entrada) {
+            const caixa = await buscarEbloquearCaixaAbertoNaTransacao(conexao);
+
+            if (!caixa) {
+                throw new Error(
+                    'Abra o caixa para estornar um recebimento em dinheiro'
+                );
+            }
+
+            await registrarMovimentacaoNaTransacao(conexao, {
+                caixa_id: caixa.id,
+                recebimento_id: id,
+                funcionario_id,
+                tipo: 'Saida',
+                categoria: 'Venda',
+                descricao: `Estorno do recebimento #${id}`,
+                valor: entrada.valor
+            });
         }
 
         await conexao.commit();
