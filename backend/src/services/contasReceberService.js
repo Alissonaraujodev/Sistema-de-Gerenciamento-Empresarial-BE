@@ -26,7 +26,7 @@ async function listarContasReceberPorCliente(cliente_id) {
         ORDER BY pedido_id DESC`,
         [cliente_id]
     );
-    return rows[0]
+    return rows
 }
 
 async function listarContasAbertasPorCliente(cliente_id) {
@@ -39,7 +39,7 @@ async function listarContasAbertasPorCliente(cliente_id) {
         [cliente_id]
     );
 
-    return rows;
+    return rows
 }
 
 async function listarContasReceberPorPedido(pedido_id) {
@@ -50,7 +50,7 @@ async function listarContasReceberPorPedido(pedido_id) {
         ORDER BY data_vencimento ASC`,
         [pedido_id]
     );
-    return rows[0]
+    return rows
 }
 
 async function listarContasReceberEmAberto() {
@@ -60,7 +60,7 @@ async function listarContasReceberEmAberto() {
         WHERE status IN ('Aberta', 'Parcial') 
         ORDER BY pedido_id DESC`
     );
-    return rows[0]
+    return rows
 }
 
 async function listarContasReceberVencidas() {
@@ -71,7 +71,7 @@ async function listarContasReceberVencidas() {
          AND status IN ('Aberta', 'Parcial')
          ORDER BY data_vencimento ASC`
     );
-    return rows[0]
+    return rows
 }
 
 async function calcularSaldoDevedor(cliente_id) {
