@@ -1,7 +1,10 @@
 //controllers/caixaControlller.js
 
 import * as caixaService from '../services/caixaService.js'
-import { listarMovimentacoesPorCaixa } from '../services/movimentacoesCaixaService.js';
+import { 
+    listarMovimentacoesPorCaixa, 
+    registrarMovimentacao } 
+from '../services/movimentacoesCaixaService.js';
 
 async function buscarCaixaPorId(req, res) {
     try{
@@ -110,7 +113,7 @@ async function registrarMovimentacao(req, res) {
             funcionario_id: req.usuario.id
         }
 
-        const movimentacao = await caixaService.movimentacaoCaixa(dados)
+        const movimentacao = await movimentacoesCaixaService.registrarMovimentacao(dados)
         res.status(201).json({ message: 'Caixa movimentado com sucesso!', movimentacao });
     } catch (error) {
         console.error('Erro ao movimentar caixa:', error)
