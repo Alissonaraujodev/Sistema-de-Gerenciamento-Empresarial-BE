@@ -1,6 +1,7 @@
 //controllers/caixaControlller.js
 
 import * as caixaService from '../services/caixaService.js'
+import { listarMovimentacoesPorCaixa } from '../services/movimentacoesCaixaService.js';
 
 async function buscarCaixaPorId(req, res) {
     try{
@@ -23,6 +24,26 @@ async function listarCaixas(req, res) {
         res.json(caixas)
       } catch (error) {
         console.error('Erro ao listar caixas:', error)
+        res.status(500).json({ erro: 'Erro interno do servidor' })
+      }
+}
+
+async function listarMovimentacoesPorCaixa(req, res) {
+    try {
+        const movimentacoes = await movimentacoesCaixaService.listarMovimentacoesPorCaixa()
+        res.json(movimentacoes)
+      } catch (error) {
+        console.error('Erro ao listar movimentacoes:', error)
+        res.status(500).json({ erro: 'Erro interno do servidor' })
+      }
+}
+
+async function buscarCaixaAberto(req, res) {
+    try {
+        const caixa = await caixaService.buscarCaixaAberto()
+        res.json(caixa)
+      } catch (error) {
+        console.error('Erro ao buscar caixa:', error)
         res.status(500).json({ erro: 'Erro interno do servidor' })
       }
 }
@@ -60,7 +81,7 @@ async function abrirCaixa(req, res) {
     
 }
 
-async function movimentacaoCaixa(req, res) {
+async function registrarMovimentacao(req, res) {
     try {
         const { caixa_id, recebimento_id, tipo, categoria, descricao, valor } = req.body;
 
@@ -97,7 +118,7 @@ async function movimentacaoCaixa(req, res) {
     }
 }
 
-async function calcularTotaisCaixa(req, res) {
+async function calcularSaldoCaixa(req, res) {
     try {
         const { id } = req.params;
 
@@ -196,8 +217,10 @@ async function fecharCaixa(req, res) {
 export {
     buscarCaixaPorId,
     listarCaixas,
+    listarMovimentacoesPorCaixa,
+    buscarCaixaAberto,
     abrirCaixa, 
-    movimentacaoCaixa,
-    calcularTotaisCaixa,
+    registrarMovimentacao,
+    calcularSaldoCaixa,
     fecharCaixa
 }
