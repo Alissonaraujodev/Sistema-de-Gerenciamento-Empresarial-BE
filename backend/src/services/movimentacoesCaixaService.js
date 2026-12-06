@@ -1,4 +1,5 @@
 import pool from '../config/database.js'
+import { ErroNegocio } from '../utils/erros.js'
 
 import {
     buscarEbloquearCaixaNaTransacao,
@@ -75,29 +76,29 @@ async function registrarMovimentacaoNaTransacao(conexao, dados) {
         !Number.isFinite(Number(valor)) ||
         Number(valor) <= 0
     ) {
-        throw new Error('Dados da movimentação inválidos');
+        throw new ErroNegocio('Dados da movimentação inválidos');
     }
 
     if (categoria === 'Venda' && !recebimento_id) {
-        throw new Error('Movimentação de venda deve estar ligada a um recebimento');
+        throw new ErroNegocio('Movimentação de venda deve estar ligada a um recebimento');
     }
 
     // Bloqueia o caixa para o saldo não mudar entre a conferência e o INSERT
     const caixa = await buscarEbloquearCaixaNaTransacao(conexao, caixa_id);
 
     if (!caixa) {
-        throw new Error('Caixa não encontrado');
+        throw new ErroNegocio('Caixa não encontrado', 404);
     }
 
     if (caixa.status !== 'Aberto') {
-        throw new Error('Não é possível movimentar um caixa fechado');
+        throw new ErroNegocio('Não é possível movimentar um caixa fechado', 409);
     }
 
     if (tipo === 'Saida') {
         const { saldo } = await calcularSaldoCaixa(caixa_id, conexao);
 
         if (centavos(valor) > centavos(saldo)) {
-            throw new Error('Saldo insuficiente no caixa para esta saída');
+            throw new ErroNegocio('Saldo insuficiente no caixa para esta saída', 409);
         }
     }
 
