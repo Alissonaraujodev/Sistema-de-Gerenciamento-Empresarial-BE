@@ -1,23 +1,37 @@
 //controllers/caixaControlller.js
 
 import * as caixaService from '../services/caixaService.js'
-import { 
-    listarMovimentacoesPorCaixa, 
-    registrarMovimentacao } 
-from '../services/movimentacoesCaixaService.js';
+import * as movimentacoesCaixaService from '../services/movimentacoesCaixaService.js'
+import { responderErro, parseId } from '../utils/erros.js'
+
+// Venda NÃO entra aqui: ela só nasce de um recebimento (registrarRecebimento)
+const CATEGORIAS_MANUAIS = ['Despesa', 'Suprimento', 'Outro']
+
+// Despesa sempre sai do caixa, suprimento sempre entra. "Outro" pode ser os dois.
+const TIPO_POR_CATEGORIA = { Despesa: 'Saida', Suprimento: 'Entrada' }
+
+const valorValido = valor =>
+    valor !== undefined &&
+    valor !== null &&
+    valor !== '' &&
+    Number.isFinite(Number(valor))
 
 async function buscarCaixaPorId(req, res) {
     try{
-        const { id } = req.params
+        const { id } =parseID(req.params) 
+    
+        if(!id){
+            return res.status(400).json({ erro: 'ID do caixa inválido' })
+        }
         const caixa = await caixaService.buscarCaixaPorId(id);
 
-        if(!caixa){
+        if (!caixa) {
             return res.status(404).json({ erro: 'Caixa não encontrado' })
         }
+
         res.json(caixa);
     }catch(error){
-        console.error('Erro ao buscar caixa:', error);
-        res.status(500).json({erro: 'Erro interno do servidor'})
+        responderErro(res, error, 'Erro ao buscar caixa')
     }
 }
 
@@ -26,28 +40,39 @@ async function listarCaixas(req, res) {
         const caixas = await caixaService.listarCaixas()
         res.json(caixas)
       } catch (error) {
-        console.error('Erro ao listar caixas:', error)
-        res.status(500).json({ erro: 'Erro interno do servidor' })
-      }
-}
-
-async function listarMovimentacoesPorCaixa(req, res) {
-    try {
-        const movimentacoes = await movimentacoesCaixaService.listarMovimentacoesPorCaixa()
-        res.json(movimentacoes)
-      } catch (error) {
-        console.error('Erro ao listar movimentacoes:', error)
-        res.status(500).json({ erro: 'Erro interno do servidor' })
+        responderErro(res, error, 'Erro ao listar caixas')
       }
 }
 
 async function buscarCaixaAberto(req, res) {
     try {
         const caixa = await caixaService.buscarCaixaAberto()
+        if (!caixa) {
+            return res.status(404).json({ erro: 'Nenhum caixa aberto' })
+        }
         res.json(caixa)
       } catch (error) {
-        console.error('Erro ao buscar caixa:', error)
-        res.status(500).json({ erro: 'Erro interno do servidor' })
+        responderErro(res, error, 'Erro ao buscar caixa aberto')
+      }
+}
+
+async function listarMovimentacoesPorCaixa(req, res) {
+    try {
+        const id = parseId(req.params.id)
+
+        if (!id) {
+            return res.status(400).json({ erro: 'ID do caixa inválido' })
+        }
+
+        const caixa = await caixaService.buscarCaixaPorId(id)
+
+        if (!caixa) {
+            return res.status(404).json({ erro: 'Caixa não encontrado' })
+        }
+        const movimentacoes = await movimentacoesCaixaService.listarMovimentacoesPorCaixa(id)
+        res.json(movimentacoes)
+      } catch (error) {
+        responderErro(res, error, 'Erro ao listar movimentações')
       }
 }
 
@@ -56,164 +81,129 @@ async function abrirCaixa(req, res) {
 
         const { valor_inicial }= req.body
 
-        if(
-            valor_inicial === undefined || 
-            valor_inicial === null||
-            !Number.isFinite(Number(valor_inicial)) ||
-            Number(valor_inicial) < 0
-        ){
-            return res.status(400).json({ erro: 'O valor inicial deve ser um número maior ou igual a zero.' });
+        if (!valorValido(valor_inicial) || Number(valor_inicial) < 0) {
+            return res.status(400).json({
+                erro: 'O valor inicial deve ser um número maior ou igual a zero.'
+            })
         }
 
-        const caixasAbertos = await caixaService.verificarCaixaAberto();
-        if (caixasAbertos.length > 0) {
-          return res.status(400).json({ message: 'Já existe um caixa aberto. Feche o caixa atual antes de abrir outro.' });
-        }
-
-        const dados = {
-            ...req.body,
+        const caixa = await caixaService.abrirCaixa({
+            valor_inicial: Number(valor_inicial),
             funcionario_abertura_id: req.usuario.id
-        }
-
-        const caixa = await caixaService.abrirCaixa(dados);
-        res.status(201).json({ message: 'Caixa aberto com sucesso!', caixa });
+        })
+        res.status(201).json({ message: 'Caixa aberto com sucesso!', caixa });        
     }catch(error){
-        console.error('Erro ao abrir caixa:', error)
-        res.status(500).json({ erro: 'Erro interno do servidor' })
+        responderErro(res, error, 'Erro ao abrir caixa')
     }
     
 }
 
 async function registrarMovimentacao(req, res) {
     try {
-        const { caixa_id, recebimento_id, tipo, categoria, descricao, valor } = req.body;
+        const caixa_id = parseId(req.params.id)
+        const { tipo, categoria, descricao, valor } = req.body
 
         if (!caixa_id) {
-            return res.status(400).json({ message: 'O ID do caixa é obrigatório para registrar movimentações.' });
+            return res.status(400).json({ message: 'O ID do caixa invalido.' });
         }
 
         if (tipo !== 'Entrada' && tipo !== 'Saida') {
-            return res.status(400).json({ message: 'O tipo precisa ser entrada ou saida para registrar movimentações.' });
+            return res.status(400).json({ message: 'O tipo precisa ser Entrada ou Saida.' });
         }
 
-        const categoriasValidas = [ 'Venda', 'Despesa', 'Suprimento', 'Outro' ];
-
-        if (!categoriasValidas.includes(categoria)) {
+        if (categoria === 'Venda') {
             return res.status(400).json({
-                message: 'Categoria inválida.'
-            });
+                erro: 'Movimentações de venda são geradas automaticamente pelos recebimentos.'
+            })
         }
 
-        if (valor === undefined || valor <= 0 ) {
-            return res.status(400).json({ message: 'Valor maior que zaro e obrigatórios para registrar movimentações.'})
+        if (!CATEGORIAS_MANUAIS.includes(categoria)) {
+            return res.status(400).json({
+                erro: `Categoria inválida. Use: ${CATEGORIAS_MANUAIS.join(', ')}.`
+            })
         }
 
-        const dados = {
-            ...req.body,
-            funcionario_id: req.usuario.id
+        if (TIPO_POR_CATEGORIA[categoria] && TIPO_POR_CATEGORIA[categoria] !== tipo) {
+            return res.status(400).json({
+                erro: `A categoria ${categoria} deve ser do tipo ${TIPO_POR_CATEGORIA[categoria]}.`
+            })
         }
 
-        const movimentacao = await movimentacoesCaixaService.registrarMovimentacao(dados)
+        if (!valorValido(valor) || Number(valor) <= 0) {
+            return res.status(400).json({ erro: 'O valor deve ser maior que zero.' })
+        }
+
+        const movimentacao = await movimentacoesCaixaService.registrarMovimentacao({
+            caixa_id,
+            funcionario_id: req.usuario.id,
+            tipo,
+            categoria,
+            descricao,
+            valor: Number(valor)
+        })
         res.status(201).json({ message: 'Caixa movimentado com sucesso!', movimentacao });
     } catch (error) {
-        console.error('Erro ao movimentar caixa:', error)
-        res.status(500).json({ erro: 'Erro interno do servidor' })
+        responderErro(res, error, 'Erro ao movimentar caixa')
     }
 }
 
 async function calcularSaldoCaixa(req, res) {
     try {
-        const { id } = req.params;
+        const id = parseId(req.params.id)
 
-        const caixa = await caixaService.buscarCaixaPorId(id);
-
-        if (!caixa) {
-            return res.status(404).json({message: 'Caixa não encontrado.'});
+        if (!id) {
+            return res.status(400).json({ erro: 'ID do caixa inválido' })
         }
+        // A conta é feita em centavos no service (404 se o caixa não existir)
+        const { valor_inicial, total_entradas, total_saidas, saldo } =
+            await caixaService.calcularSaldoCaixa(id)
 
-        const {total_entradas,total_saidas} = await caixaService.calcularTotaisCaixa(id);
-
-        const saldoInicial = Number(caixa.valor_inicial);
-        const saldoFinal = saldoInicial + total_entradas - total_saidas;
-
-        return res.status(200).json({
-            caixa_id: Number(id),
-            valor_inicial: saldoInicial,
+        res.json({
+            caixa_id: id,
+            valor_inicial,
             total_entradas,
             total_saidas,
-            saldo_final: saldoFinal
+            saldo_final: saldo
         });
 
     } catch (error) {
-        console.error('Erro ao calcular totais do caixa:', error);
-        return res.status(500).json({message: 'Erro interno ao calcular os totais do caixa.'
-        });
+        responderErro(res, error, 'Erro ao calcular saldo do caixa');
     }
 }
 
 async function fecharCaixa(req, res) {
     try {
-        const { id } = req.params;
+        const id = parseId(req.params.id)
         const { valor_fechamento } = req.body;
 
-        const caixa = await caixaService.buscarCaixaPorId(id);
-
-        if (!caixa) {
-            return res.status(404).json({
-            message: 'Caixa não encontrado.'});
+        if (!id) {
+            return res.status(400).json({ erro: 'ID do caixa inválido' })
         }
 
-        if (caixa.status !== 'Aberto') {
-            return res.status(400).json({
-            message: 'Este caixa já está fechado.'});
+        if (!valorValido(valor_fechamento) || Number(valor_fechamento) < 0) {
+            return res.status(400).json({ erro: 'Informe um valor de fechamento válido.' })
         }
 
-        if (
-            valor_fechamento === undefined ||
-            valor_fechamento === null ||
-            !Number.isFinite(Number(valor_fechamento)) ||
-            Number(valor_fechamento) < 0
-        ) {
-            return res.status(400).json({
-                message: 'Informe um valor de fechamento válido.'
-            });
-        }    
-
-        const saldoInicial = Number(caixa.valor_inicial);
-
-        const { total_entradas, total_saidas } = await caixaService.calcularTotaisCaixa(id);
-
-        const saldoFinal = saldoInicial + total_entradas - total_saidas;
-
-        const caixaFechado = await caixaService.fecharCaixa({
+        // O valor esperado é calculado pelo service, dentro da transação
+        const resultado = await caixaService.fecharCaixa({
             caixa_id: id,
             funcionario_fechamento_id: req.usuario.id,
-            valor_fechamento_esperado: saldoFinal,
             valor_fechamento: Number(valor_fechamento)
-        });
+        })
 
-        if (!caixaFechado) {
-            return res.status(409).json({
-                message: 'Não foi possível fechar o caixa. Verifique se ele continua aberto'
-            });
-        }
-
-        return res.status(200).json({
+        res.json({
             message: 'Caixa fechado com sucesso!',
-            caixa: caixaFechado,
-            valor_inicial: saldoInicial,
-            total_entradas,
-            total_saidas,
-            valor_fechamento_esperado: saldoFinal,
+            caixa: resultado.caixa,
+            valor_inicial: resultado.valor_inicial,
+            total_entradas: resultado.total_entradas,
+            total_saidas: resultado.total_saidas,
+            valor_fechamento_esperado: resultado.valor_fechamento_esperado,
             valor_fechamento: Number(valor_fechamento),
-            diferenca: Number(valor_fechamento) - saldoFinal
-        });
+            diferenca: resultado.diferenca
+        })
 
     } catch (error) {
-        console.error('Erro ao fechar caixa:', error);
-        return res.status(500).json({
-            message: 'Erro interno ao fechar caixa.'
-        });
+        responderErro(res, error, 'Erro ao fechar caixa')
     }
 }
 
