@@ -1,4 +1,5 @@
 import pool from '../config/database.js'
+import { ErroNegocio } from '../utils/erros.js'
 import { buscarTotalRecebidoPorContaNaTransacao } from './alocacoesRecebimentoService.js';
 
 const centavos = valor => Math.round(Number(valor) * 100);
@@ -110,13 +111,13 @@ async function atualizarStatusContaNaTransacao(conexao, id) {
     const contas = await buscarEbloquearContasNaTransacao(conexao, [id]);
 
     if (contas.length === 0) {
-        throw new Error('Conta a receber não encontrada');
+        throw new ErroNegocio('Conta a receber não encontrada', 404);
     }
 
     const conta = contas[0];
 
     if (conta.status === 'Cancelada') {
-        throw new Error('Não é possível atualizar uma conta cancelada');
+        throw new ErroNegocio('Não é possível atualizar uma conta cancelada', 409);
     }
 
     const original = centavos(conta.valor_original);
@@ -125,7 +126,7 @@ async function atualizarStatusContaNaTransacao(conexao, id) {
     );
 
     if (recebido > original) {
-        throw new Error('O total recebido ultrapassa o valor original da conta');
+        throw new ErroNegocio('O total recebido ultrapassa o valor original da conta', 409);
     }
 
     let status;
@@ -203,21 +204,21 @@ async function criarContasReceberNaTransacao(conexao, dados) {
         !Number.isInteger(Number(cliente_id)) || Number(cliente_id) <= 0 ||
         !Number.isFinite(Number(valor_total)) || totalCentavos <= 0
     ) {
-        throw new Error('Dados das contas a receber inválidos');
+        throw new ErroNegocio('Dados das contas a receber inválidos');
     }
 
     const parcelas = Number(numero_parcelas);
 
     if (!Number.isInteger(parcelas) || parcelas < 1 || parcelas > MAX_PARCELAS) {
-        throw new Error(`Número de parcelas deve estar entre 1 e ${MAX_PARCELAS}`);
+        throw new ErroNegocio(`Número de parcelas deve estar entre 1 e ${MAX_PARCELAS}`);
     }
 
     if (parcelas > totalCentavos) {
-        throw new Error('Valor total muito pequeno para essa quantidade de parcelas');
+        throw new ErroNegocio('Valor total muito pequeno para essa quantidade de parcelas');
     }
 
     if (!dataISOValida(primeiro_vencimento)) {
-        throw new Error('Data do primeiro vencimento inválida (use AAAA-MM-DD)');
+        throw new ErroNegocio('Data do primeiro vencimento inválida (use AAAA-MM-DD)');
     }
 
     // 2. Não gerar duas vezes para o mesmo pedido
@@ -231,7 +232,7 @@ async function criarContasReceberNaTransacao(conexao, dados) {
     );
 
     if (existentes.length > 0) {
-        throw new Error('Já existem contas a receber para este pedido');
+        throw new ErroNegocio('Já existem contas a receber para este pedido');
     }
 
     // 3. Dividir em centavos; a sobra vai para a primeira parcela
@@ -284,21 +285,21 @@ async function cancelarContaReceber(id) {
         );
 
         if (contas.length === 0) {
-            throw new Error('Conta a receber não encontrada');
+            throw new ErroNegocio('Conta a receber não encontrada', 404);
         }
 
         const conta = contas[0];
 
         if (conta.status === 'Cancelada') {
-            throw new Error('Esta conta já está cancelada');
+            throw new ErroNegocio('Esta conta já está cancelada', 409);
         }
 
         // 2. Verificar total recebido
         const totalRecebido = await buscarTotalRecebidoPorContaNaTransacao(conexao, id);
 
         if (totalRecebido > 0) {
-            throw new Error(
-                'Não é possível cancelar uma conta que possui recebimentos confirmados'
+            throw new ErroNegocio(
+                'Não é possível cancelar uma conta que possui recebimentos confirmados', 409
             );
         }
 
@@ -345,7 +346,7 @@ async function marcarContaComoCanceladaNaTransacao(conexao, id) {
     );
 
     if (resultado.affectedRows === 0) {
-        throw new Error('Não foi possível cancelar a conta');
+        throw new ErroNegocio('Não foi possível cancelar a conta', 409);
     }
 }
 
