@@ -33,11 +33,7 @@ async function listarAlocacoesPorConta(conta_receber_id) {
 }
 
 async function registrarAlocacao(conexao, dados) {
-    const {
-        recebimento_id,
-        conta_receber_id,
-        valor_alocado
-    } = dados;
+    const { recebimento_id, conta_receber_id, valor_alocado } = dados;
 
     const [resultado] = await conexao.query(
         `INSERT INTO alocacoes_recebimento (
@@ -45,11 +41,7 @@ async function registrarAlocacao(conexao, dados) {
             conta_receber_id,
             valor_alocado
         ) VALUES (?, ?, ?)`,
-        [
-            recebimento_id,
-            conta_receber_id,
-            valor_alocado
-        ]
+        [ recebimento_id, conta_receber_id, valor_alocado ]
     );
 
     return {
@@ -74,7 +66,6 @@ async function buscarTotalRecebidoPorContaNaTransacao(conexao, conta_receber_id)
 
     return Number(rows[0].total_recebido);
 }
-
 
 async function listarContasPorRecebimentoNaTransacao(conexao, recebimento_id) {
     const [rows] = await conexao.query(
