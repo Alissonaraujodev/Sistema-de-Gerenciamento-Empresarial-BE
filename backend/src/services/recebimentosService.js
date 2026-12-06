@@ -1,4 +1,6 @@
 import pool from '../config/database.js'
+import { ErroNegocio } from '../utils/erros.js'
+
 import { 
     buscarTotalRecebidoPorContaNaTransacao, 
     registrarAlocacao, 
@@ -64,11 +66,11 @@ function validarDadosRecebimento(dados) {
         !Number.isFinite(Number(valor_total)) ||
         Number(valor_total) <= 0
     ) {
-        throw new Error('Dados do recebimento inválidos');
+        throw new ErroNegocio('Dados do recebimento inválidos');
     }
 
     if (!Array.isArray(alocacoes) || alocacoes.length === 0) {
-        throw new Error('Informe as contas que receberão o pagamento');
+        throw new ErroNegocio('Informe as contas que receberão o pagamento');
     }
 
     const contasIds = alocacoes.map(item => Number(item.conta_receber_id));
@@ -77,21 +79,21 @@ function validarDadosRecebimento(dados) {
         contasIds.some(id => !Number.isInteger(id) || id <= 0) ||
         new Set(contasIds).size !== contasIds.length
     ) {
-        throw new Error('Contas informadas inválidas ou duplicadas');
+        throw new ErroNegocio('Contas informadas inválidas ou duplicadas');
     }
 
     const totalAlocado = alocacoes.reduce((total, item) => {
         const valor = Number(item.valor_alocado);
 
         if (!Number.isFinite(valor) || valor <= 0) {
-            throw new Error('Valor de alocação inválido');
+            throw new ErroNegocio('Valor de alocação inválido');
         }
 
         return total + valorEmCentavos(valor);
     }, 0);
 
     if (totalAlocado !== valorEmCentavos(valor_total)) {
-        throw new Error(
+        throw new ErroNegocio(
             'A soma das alocações deve ser igual ao valor do recebimento'
         );
     }
@@ -125,7 +127,7 @@ async function registrarRecebimento(dados) {
         );
 
         if (contas.length !== contasIds.length) {
-            throw new Error('Uma ou mais contas não foram encontradas');
+            throw new ErroNegocio('Uma ou mais contas não foram encontradas', 404);
         }
 
         // 3. Verificar cada conta e seu saldo disponível
@@ -135,13 +137,13 @@ async function registrarRecebimento(dados) {
             );
 
             if (Number(conta.cliente_id) !== Number(cliente_id)) {
-                throw new Error(
+                throw new ErroNegocio(
                     'Uma das contas não pertence ao cliente informado'
                 );
             }
 
             if (conta.status === 'Cancelada') {
-                throw new Error('Não é possível receber em uma conta cancelada');
+                throw new ErroNegocio('Não é possível receber em uma conta cancelada', 409);
             }
 
             // buscarTotalRecebido... já retorna um Number (não um array de linhas)
@@ -155,8 +157,8 @@ async function registrarRecebimento(dados) {
                 valorEmCentavos(totalRecebido);
 
             if (valorEmCentavos(alocacao.valor_alocado) > saldoDevedor) {
-                throw new Error(
-                    `O valor alocado ultrapassa o saldo da conta ${conta.id}`
+                throw new ErroNegocio(
+                    `O valor alocado ultrapassa o saldo da conta ${conta.id}`, 409
                 );
             }
         }
@@ -170,8 +172,8 @@ async function registrarRecebimento(dados) {
             caixa = await buscarEbloquearCaixaAbertoNaTransacao(conexao);
 
             if (!caixa) {
-                throw new Error(
-                    'Não há caixa aberto para registrar um recebimento em dinheiro'
+                throw new ErroNegocio(
+                    'Não há caixa aberto para registrar um recebimento em dinheiro', 409
                 );
             }
         }
@@ -270,13 +272,13 @@ async function marcarRecebimentoComoEstornadoNaTransacao(conexao, id) {
     );
 
     if (resultado.affectedRows === 0) {
-        throw new Error('Não foi possível estornar o recebimento');
+        throw new ErroNegocio('Não foi possível estornar o recebimento', 409);
     }
 }
 
 async function estornarRecebimento(id, funcionario_id) {
     if (!funcionario_id) {
-        throw new Error('Informe o funcionário responsável pelo estorno');
+        throw new ErroNegocio('Informe o funcionário responsável pelo estorno');
     }
 
     const conexao = await pool.getConnection();
@@ -288,11 +290,11 @@ async function estornarRecebimento(id, funcionario_id) {
         const recebimento = await buscarEbloquearRecebimentoNaTransacao(conexao, id);
 
         if (!recebimento) {
-            throw new Error('Recebimento não encontrado');
+            throw new ErroNegocio('Recebimento não encontrado', 404);
         }
 
         if (recebimento.status === 'Estornado') {
-            throw new Error('Este recebimento já foi estornado');
+            throw new ErroNegocio('Este recebimento já foi estornado', 409);
         }
 
         // 2. Buscar contas vinculadas ao recebimento
@@ -306,8 +308,8 @@ async function estornarRecebimento(id, funcionario_id) {
             );
 
             if (contas.length !== contasIds.length) {
-                throw new Error(
-                    'Uma ou mais contas vinculadas não foram encontradas'
+                throw new ErroNegocio(
+                    'Uma ou mais contas vinculadas não foram encontradas', 404
                 );
             }
         }
@@ -334,8 +336,8 @@ async function estornarRecebimento(id, funcionario_id) {
             const caixa = await buscarEbloquearCaixaAbertoNaTransacao(conexao);
 
             if (!caixa) {
-                throw new Error(
-                    'Abra o caixa para estornar um recebimento em dinheiro'
+                throw new ErroNegocio(
+                    'Abra o caixa para estornar um recebimento em dinheiro', 409
                 );
             }
 
