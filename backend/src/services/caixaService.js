@@ -1,5 +1,6 @@
 //service/caixaService.js
 import pool from '../config/database.js'
+import { ErroNegocio } from '../utils/erros.js'
 
 const centavos = valor => Math.round(Number(valor) * 100);
 
@@ -63,11 +64,11 @@ async function abrirCaixa(dados) {
     const { valor_inicial = 0, funcionario_abertura_id } = dados;
 
     if (!funcionario_abertura_id || !valorMonetarioValido(valor_inicial)) {
-        throw new Error('Dados de abertura do caixa inválidos');
+        throw new ErroNegocio('Dados de abertura do caixa inválidos');
     }
 
     if (await verificarCaixaAberto()) {
-        throw new Error('Já existe um caixa aberto');
+        throw new ErroNegocio('Já existe um caixa aberto', 409);
     }
 
     try{
@@ -79,7 +80,7 @@ async function abrirCaixa(dados) {
         return buscarCaixaPorId(result.insertId)
     }catch(erro){
         if (erro.code === 'ER_DUP_ENTRY') {
-            throw new Error('Já existe um caixa aberto');
+            throw new ErroNegocio('Já existe um caixa aberto', 409);
         }
         throw erro;
     }
@@ -111,7 +112,7 @@ async function calcularSaldoCaixa(caixa_id, conexao = pool) {
     );
 
     if (caixas.length === 0) {
-        throw new Error('Caixa não encontrado');
+        throw new ErroNegocio('Caixa não encontrado', 404);
     }
 
     const { total_entradas, total_saidas } = await calcularTotaisCaixa(
@@ -137,7 +138,7 @@ async function fecharCaixa(dados) {
         !funcionario_fechamento_id ||
         !valorMonetarioValido(valor_fechamento)
     ) {
-        throw new Error('Dados de fechamento do caixa inválidos');
+        throw new ErroNegocio('Dados de fechamento do caixa inválidos');
     }
 
     const conexao = await pool.getConnection();
@@ -149,11 +150,11 @@ async function fecharCaixa(dados) {
         const caixa = await buscarEbloquearCaixaNaTransacao(conexao, caixa_id);
 
         if (!caixa) {
-            throw new Error('Caixa não encontrado');
+            throw new ErroNegocio('Caixa não encontrado', 404);
         }
 
         if (caixa.status !== 'Aberto') {
-            throw new Error('Este caixa já está fechado');
+            throw new ErroNegocio('Este caixa já está fechado', 409);
         }
 
         // 2. O valor esperado é calculado AQUI, nunca recebido do cliente
